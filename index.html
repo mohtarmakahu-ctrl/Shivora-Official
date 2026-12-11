@@ -124,4 +124,512 @@ button{background:var(--p);color:#fff;border:0;font-weight:700;cursor:pointer}
     <button class="sec" onclick="doLogout()">Exit</button>
   </div>
 </div>
+<script type="module">
+import{initializeApp}from"https://www.gstatic.com/firebasejs/11.6.0/firebase-app.js";
+import{getAuth,createUserWithEmailAndPassword,signInWithEmailAndPassword,signOut,onAuthStateChanged}from"https://www.gstatic.com/firebasejs/11.6.0/firebase-auth.js";
+import{getFirestore,doc,setDoc,getDoc,updateDoc,collection,addDoc,onSnapshot}from"https://www.gstatic.com/firebasejs/11.6.0/firebase-firestore.js";
+
+const app=initializeApp({apiKey:"AIzaSyD7Q5BidtUd0mU5leaC1egx7sMsAiGW8go",authDomain:"shevora-official.firebaseapp.com",projectId:"shevora-official",storageBucket:"shevora-official.firebasestorage.app",messagingSenderId:"922981681743",appId:"1:922981681743:web:1f264d34bf7e6d9e60383a"});
+const auth=getAuth(app),db=getFirestore(app),ADM="mohtarmakahu@gmail.com";
+const refFromUrl=new URLSearchParams(location.search).get("ref")||"direct";
+let isReg=false,curU=null,uData={},isAdm=false,isActive=false,myWds=[];
+
+const $=id=>document.getElementById(id);
+const fmt=n=>`PKR ${Number(n||0).toLocaleString()}`;
+const dt=t=>new Date(t||Date.now()).toLocaleString();
+
+window.toggleAuth=()=>{
+  isReg=!isReg;
+  $("authTitle").textContent=$("authSubmit").textContent=isReg?"Register":"Login";
+  $("regExtra").classList.toggle("hide",!isReg);
+  $("aCpass").classList.toggle("hide",!isReg);
+};
+
+window.doLogout=()=>signOut(auth);
+
+window.copyRef=()=>{
+  $("myRefLink").select();
+  navigator.clipboard?.writeText($("myRefLink").value);
+  alert("Referral link copy ho gaya!");
+};
+
+window.goTab=t=>{
+  if(!isAdm&&!isActive&&t!=="deposit"){
+    alert("Pehle Deposit submit aur Admin approve karein, tab baaki tabs khulengi.");
+    t="deposit";
+  }
+  ["wallet","products","deposit","news","channels","admin"].forEach(x=>{
+    $("tab-"+x).classList.toggle("hide",x!==t);
+  });
+  $("lockNotice").classList.toggle("hide",isAdm||isActive||t==="deposit");
+};
+
+$("authForm").onsubmit=async e=>{
+  e.preventDefault();
+  const em=$("aEmail").value.trim().toLowerCase(),pw=$("aPass").value;
+  try{
+    if(isReg){
+      if(pw!==$("aCpass").value)return alert("Password match nahi kar raha.");
+      const c=await createUserWithEmailAndPassword(auth,em,pw);
+      await setDoc(doc(db,"users",c.user.uid),{
+        name:$("rName").value.trim(),username:$("rUser").value.trim(),
+        phone:$("rPhone").value.trim(),email:em,
+        balance:0,refEarn:0,active:em===ADM,refBy:refFromUrl,at:Date.now()
+      });
+    }else{
+      await signInWithEmailAndPassword(auth,em,pw);
+    }
+    $("authForm").reset();
+  }catch(err){alert(err.message)}
+};
+
+window.subDeposit=async()=>{
+  if(!curU)return;
+  const sender=$("dSender").value.trim(),tid=$("dTid").value.trim(),amt=Number($("dAmt").value||0),proof=$("dProof").value.trim();
+  if(!sender||!tid||amt<=0)return alert("Sender Name, TID aur Amount likhein.");
+  const exp=Date.now()+4*60*60*1000;
+  await addDoc(collection(db,"deposits"),{
+    uid:curU.uid,email:curU.email,name:uData.name||curU.email,
+    sender,tid,amt,proof,status:"pending",at:Date.now(),exp
+  });
+  $("dSender").value=$("dTid").value=$("dAmt").value=$("dProof").value="";
+  alert("Deposit submit ho gaya! 4 hours approval timer start.");
+};
+
+window.reqWithdraw=async()=>{
+  if(!curU)return alert("Login karein.");
+  if(!isAdm&&!isActive)return alert("Account active nahi hai.");
+  const method=$("wMethod").value,acc=$("wAcc").value.trim(),amt=Number($("wAmt").value||0);
+  const bal=Number(uData.balance||0);
+  if(amt<100)return alert("Minimum withdraw PKR 100 hai.");
+  if(amt>bal)return alert("Balance kam hai.");
+  if(!acc)return alert("Account number aur title likhein.");
+  await updateDoc(doc(db,"users",curU.uid),{balance:bal-amt});
+  await addDoc(collection(db,"withdraws"),{
+    uid:curU.uid,email:curU.email,name:uData.name||curU.email,
+    method,acc,amt,status:"pending",at:Date.now()
+  });
+  $("wAcc").value=$("wAmt").value="";
+  alert("Withdraw request bhej di gayi hai.");
+};
+
+window.saveAdminSet=async()=>{
+  if(!isAdm)return;
+  const jc=$("setJc").value.trim(),cn=$("setChName").value.trim(),cu=$("setChUrl").value.trim();
+  const upd={};
+  if(jc)upd.jc=jc;
+  if(jc||cn||cu)await setDoc(doc(db,"settings","main"),upd,{merge:true});
+  if(cn&&cu){
+    await addDoc(collection(db,"channels"),{name:cn,url:cu,at:Date.now()});
+    $("setChName").value=$("setChUrl").value="";
+  }
+  alert("Settings save ho gayi!");
+};
+
+window.postNews=async()=>{
+  if(!isAdm||!$("setNews").value.trim())return;
+  await addDoc(collection(db,"announcements"),{text:$("setNews").value.trim(),at:Date.now()});
+  $("setNews").value="";
+  alert("Announcement post ho gayi!");
+};
+
+window.addProd=async()=>{
+  if(!isAdm)return;
+  const title=$("pTitle").value.trim(),desc=$("pDesc").value.trim(),price=Number($("pPrice").value||0),profit=Number($("pProfit").value||0);
+  if(!title||price<=0)return alert("Product name aur price likhein.");
+  await addDoc(collection(db,"products"),{title,desc,price,profit,at:Date.now()});
+  $("pTitle").value=$("pDesc").value=$("pPrice").value=$("pProfit").value="";
+  alert("Product add ho gaya!");
+};
+
+window.shareProd=(title,desc,price,profit)=>{
+  const txt=`*${title}*\n${desc}\nPrice: PKR ${price}\nCustomer/Reseller Profit: PKR ${profit}`;
+  navigator.clipboard?.writeText(txt);
+  alert("Product details copy ho gayi hain, ab WhatsApp par share karein!");
+};
+
+window.decideDep=async(id,uid,amt,ok)=>{
+  if(!isAdm)return;
+  await updateDoc(doc(db,"deposits",id),{status:ok?"approved":"rejected"});
+  if(ok){
+    const snap=await getDoc(doc(db,"users",uid));
+    const cur=snap.data()||{};
+    await updateDoc(doc(db,"users",uid),{
+      active:true,
+      balance:Number(cur.balance||0)+Number(amt||0)
+    });
+  }
+};
+
+window.decideWd=async(id,uid,amt,ok)=>{
+  if(!isAdm)return;
+  await updateDoc(doc(db,"withdraws",id),{status:ok?"approved":"rejected"});
+  if(!ok){
+    const snap=await getDoc(doc(db,"users",uid));
+    const cur=snap.data()||{};
+    await updateDoc(doc(db,"users",uid),{balance:Number(cur.balance||0)+Number(amt||0)});
+  }
+};
+
+window.editBal=async(uid,cur)=>{
+  if(!isAdm)return;
+  const v=prompt("New balance (PKR):",cur);
+  if(v!==null&&!isNaN(v))await updateDoc(doc(db,"users",uid),{balance:Number(v)});
+};
+
+function renderWallet(){
+  const bal=Number(uData.balance||0),ref=Number(uData.refEarn||0);
+  const app=myWds.filter(x=>x.status==="approved").reduce((s,x)=>s+Number(x.amt||0),0);
+  const pen=myWds.filter(x=>x.status==="pending").reduce((s,x)=>s+Number(x.amt||0),0);
+  const rej=myWds.filter(x=>x.status==="rejected").reduce((s,x)=>s+Number(x.amt||0),0);
+  $("wBal").textContent=fmt(bal);$("wRef").textContent=fmt(ref);
+  $("wApp").textContent=fmt(app);$("wPen").textContent=fmt(pen);$("wRej").textContent=fmt(rej);
+  $("uInfo").textContent=`${uData.name||curU.email} (@${uData.username||"user"}) | ${uData.phone||""}`;
+  $("wHist").innerHTML=myWds.length?myWds.map(x=>{
+    const cls=x.status==="approved"?"ok":x.status==="rejected"?"no":"wait";
+    return`<div style="border-bottom:1px solid #eee;padding:6px 0"><b>${fmt(x.amt)}</b> — ${x.method} <span class="pill ${cls}">${x.status}</span><br><small>${dt(x.at)}</small></div>`;
+  }).join(""):"No withdrawals yet.";
+}
+
+setInterval(()=>{
+  const el=$("depTimerBox");
+  if(!el||el.classList.contains("hide")||!el.dataset.exp)return;
+  const rem=Number(el.dataset.exp)-Date.now();
+  if(rem<=0){el.textContent="4 hours timer complete — awaiting Admin approval";return}
+  const h=Math.floor(rem/3600000),m=Math.floor((rem%3600000)/60000),s=Math.floor((rem%60000)/1000);
+  el.textContent=`Approval Timer: ${h}h ${m}m ${s}s remaining`;
+},1000);
+
+onSnapshot(doc(db,"settings","main"),s=>{
+  const d=s.exists()?s.data():{};
+  $("jcInfo").textContent=d.jc?`JazzCash Details: ${d.jc}`:"Admin ne abhi JazzCash details set nahi keen.";
+  if(d.jc&&!$("setJc").value)$("setJc").value=d.jc;
+});
+
+onSnapshot(collection(db,"announcements"),s=>{
+  const list=s.docs.map(d=>d.data()).sort((a,b)=>b.at-a.at);
+  $("newsBox").innerHTML=list.length?list.map(x=>`<div style="border-bottom:1px solid #eee;padding:6px 0">• ${x.text}<br><small>${dt(x.at)}</small></div>`).join(""):"None";
+});
+
+onSnapshot(collection(db,"channels"),s=>{
+  const list=s.docs.map(d=>d.data()).sort((a,b)=>b.at-a.at);
+  $("chanBox").innerHTML=list.length?list.map(x=>`<div style="border-bottom:1px solid #eee;padding:8px 0"><b>${x.name}</b><br><a href="${x.url}" target="_blank"><button class="gold" style="margin-top:4px">Open WhatsApp Channel</button></a></div>`).join(""):"None added yet.";
+});
+
+onSnapshot(collection(db,"products"),s=>{
+  const list=s.docs.map(d=>d.data()).sort((a,b)=>b.at-a.at);
+  $("prodList").innerHTML=list.length?list.map(p=>`<div style="border-bottom:1px solid #eee;padding:8px 0"><b>${p.title}</b><p style="margin:4px 0;font-size:13px">${p.desc||""}</p><div>Price: <b>${fmt(p.price)}</b> | Profit/Commission: <b style="color:#1E6F50">${fmt(p.profit)}</b></div><button class="sec" onclick='shareProd(${JSON.stringify(p.title)},${JSON.stringify(p.desc||"")},${p.price},${p.profit})'>Copy & Share Product</button></div>`).join(""):"No products added yet.";
+});
+
+onAuthStateChanged(auth,u=>{
+  curU=u;
+  $("authBox").classList.toggle("hide",!!u);
+  $("appBox").classList.toggle("hide",!u);
+  if(!u){$("roleBadge").textContent="Guest";return}
+  isAdm=u.email.toLowerCase()===ADM;
+  $("roleBadge").textContent=isAdm?"Admin":"Member";
+  $("navAdm").classList.toggle("hide",!isAdm);
+  $("myRefLink").value=`${location.origin}${location.pathname}?ref=${u.uid}`;
+
+  onSnapshot(doc(db,"users",u.uid),snap=>{
+    uData=snap.exists()?snap.data():{};
+    if(isAdm&&!uData.active)updateDoc(doc(db,"users",u.uid),{active:true});
+    isActive=isAdm||!!uData.active;
+    renderWallet();
+    goTab(isAdm||isActive?"wallet":"deposit");
+  });
+
+  onSnapshot(collection(db,"deposits"),snap=>{
+    const all=snap.docs.map(d=>({id:d.id,...d.data()})).sort((a,b)=>b.at-a.at);
+    const mine=all.filter(x=>x.uid===u.uid);
+    const pend=mine.find(x=>x.status==="pending");
+    if(pend&&pend.exp){
+      $("depTimerBox").classList.remove("hide");
+      $("depTimerBox").dataset.exp=pend.exp;
+    }else{
+      $("depTimerBox").classList.add("hide");
+    }
+    $("myDeps").innerHTML=mine.length?mine.map(x=>`<div style="border-bottom:1px solid #eee;padding:6px 0"><b>${fmt(x.amt)}</b> | TID: ${x.tid} <span class="pill ${x.status==="approved"?"ok":x.status==="rejected"?"no":"wait"}">${x.status}</span></div>`).join(""):"None";
+    if(isAdm){
+      const pList=all.filter(x=>x.status==="pending");
+      $("admDeps").innerHTML=pList.length?pList.map(x=>`<div style="border-bottom:1px solid #eee;padding:6px 0"><b>${x.name}</b> (${fmt(x.amt)}) — Sender: ${x.sender}, TID: ${x.tid}<br><small>Proof: ${x.proof||"N/A"}</small><br><div class="grid2"><button onclick="decideDep('${x.id}','${x.uid}',${x.amt},true)">Approve</button><button class="sec" onclick="decideDep('${x.id}','${x.uid}',${x.amt},false)">Reject</button></div></div>`).join(""):"None";
+    }
+  });
+
+  onSnapshot(collection(db,"withdraws"),snap=>{
+    const all=snap.docs.map(d=>({id:d.id,...d.data()})).sort((a,b)=>b.at-a.at);
+    myWds=all.filter(x=>x.uid===u.uid);
+    renderWallet();
+    if(isAdm){
+      const pList=all.filter(x=>x.status==="pending");
+      $("admWds").innerHTML=pList.length?pList.map(x=>`<div style="border-bottom:1px solid #eee;padding:6px 0"><b>${x.name}</b> (${fmt(x.amt)}) — ${x.method}: ${x.acc}<br><div class="grid2"><button onclick="decideWd('${x.id}','${x.uid}',${x.amt},true)">Approve</button><button class="sec" onclick="decideWd('${x.id}','${x.uid}',${x.amt},false)">Reject</button></div></div>`).join(""):"None";
+    }
+  });
+
+  if(isAdm){
+    onSnapshot(collection(db,"users"),snap=>{
+      $("admUsers").innerHTML=snap.docs.map(d=>{
+        const x=d.data();
+        return`<div style="border-bottom:1px solid #eee;padding:6px 0"><b>${x.name||x.email}</b> (${x.phone||""})<br>Balance: <b>${fmt(x.balance)}</b> | Status: ${x.active?"Active":"Locked"} <button class="sec" style="width:auto;padding:3px 8px" onclick="editBal('${d.id}',${x.balance||0})">Edit Balance</button></div>`;
+      }).join("");
+    });
+  }<script type="module">
+import{initializeApp}from"https://www.gstatic.com/firebasejs/11.6.0/firebase-app.js";
+import{getAuth,createUserWithEmailAndPassword,signInWithEmailAndPassword,signOut,onAuthStateChanged}from"https://www.gstatic.com/firebasejs/11.6.0/firebase-auth.js";
+import{getFirestore,doc,setDoc,getDoc,updateDoc,collection,addDoc,onSnapshot}from"https://www.gstatic.com/firebasejs/11.6.0/firebase-firestore.js";
+
+const app=initializeApp({apiKey:"AIzaSyD7Q5BidtUd0mU5leaC1egx7sMsAiGW8go",authDomain:"shevora-official.firebaseapp.com",projectId:"shevora-official",storageBucket:"shevora-official.firebasestorage.app",messagingSenderId:"922981681743",appId:"1:922981681743:web:1f264d34bf7e6d9e60383a"});
+const auth=getAuth(app),db=getFirestore(app),ADM="mohtarmakahu@gmail.com";
+const refFromUrl=new URLSearchParams(location.search).get("ref")||"direct";
+let isReg=false,curU=null,uData={},isAdm=false,isActive=false,myWds=[];
+
+const $=id=>document.getElementById(id);
+const fmt=n=>`PKR ${Number(n||0).toLocaleString()}`;
+const dt=t=>new Date(t||Date.now()).toLocaleString();
+
+window.toggleAuth=()=>{
+  isReg=!isReg;
+  $("authTitle").textContent=$("authSubmit").textContent=isReg?"Register":"Login";
+  $("regExtra").classList.toggle("hide",!isReg);
+  $("aCpass").classList.toggle("hide",!isReg);
+};
+
+window.doLogout=()=>signOut(auth);
+
+window.copyRef=()=>{
+  $("myRefLink").select();
+  navigator.clipboard?.writeText($("myRefLink").value);
+  alert("Referral link copy ho gaya!");
+};
+
+window.goTab=t=>{
+  if(!isAdm&&!isActive&&t!=="deposit"){
+    alert("Pehle Deposit submit aur Admin approve karein, tab baaki tabs khulengi.");
+    t="deposit";
+  }
+  ["wallet","products","deposit","news","channels","admin"].forEach(x=>{
+    $("tab-"+x).classList.toggle("hide",x!==t);
+  });
+  $("lockNotice").classList.toggle("hide",isAdm||isActive||t==="deposit");
+};
+
+$("authForm").onsubmit=async e=>{
+  e.preventDefault();
+  const em=$("aEmail").value.trim().toLowerCase(),pw=$("aPass").value;
+  try{
+    if(isReg){
+      if(pw!==$("aCpass").value)return alert("Password match nahi kar raha.");
+      const c=await createUserWithEmailAndPassword(auth,em,pw);
+      await setDoc(doc(db,"users",c.user.uid),{
+        name:$("rName").value.trim(),username:$("rUser").value.trim(),
+        phone:$("rPhone").value.trim(),email:em,
+        balance:0,refEarn:0,active:em===ADM,refBy:refFromUrl,at:Date.now()
+      });
+    }else{
+      await signInWithEmailAndPassword(auth,em,pw);
+    }
+    $("authForm").reset();
+  }catch(err){alert(err.message)}
+};
+
+window.subDeposit=async()=>{
+  if(!curU)return;
+  const sender=$("dSender").value.trim(),tid=$("dTid").value.trim(),amt=Number($("dAmt").value||0),proof=$("dProof").value.trim();
+  if(!sender||!tid||amt<=0)return alert("Sender Name, TID aur Amount likhein.");
+  const exp=Date.now()+4*60*60*1000;
+  await addDoc(collection(db,"deposits"),{
+    uid:curU.uid,email:curU.email,name:uData.name||curU.email,
+    sender,tid,amt,proof,status:"pending",at:Date.now(),exp
+  });
+  $("dSender").value=$("dTid").value=$("dAmt").value=$("dProof").value="";
+  alert("Deposit submit ho gaya! 4 hours approval timer start.");
+};
+
+window.reqWithdraw=async()=>{
+  if(!curU)return alert("Login karein.");
+  if(!isAdm&&!isActive)return alert("Account active nahi hai.");
+  const method=$("wMethod").value,acc=$("wAcc").value.trim(),amt=Number($("wAmt").value||0);
+  const bal=Number(uData.balance||0);
+  if(amt<100)return alert("Minimum withdraw PKR 100 hai.");
+  if(amt>bal)return alert("Balance kam hai.");
+  if(!acc)return alert("Account number aur title likhein.");
+  await updateDoc(doc(db,"users",curU.uid),{balance:bal-amt});
+  await addDoc(collection(db,"withdraws"),{
+    uid:curU.uid,email:curU.email,name:uData.name||curU.email,
+    method,acc,amt,status:"pending",at:Date.now()
+  });
+  $("wAcc").value=$("wAmt").value="";
+  alert("Withdraw request bhej di gayi hai.");
+};
+
+window.saveAdminSet=async()=>{
+  if(!isAdm)return;
+  const jc=$("setJc").value.trim(),cn=$("setChName").value.trim(),cu=$("setChUrl").value.trim();
+  const upd={};
+  if(jc)upd.jc=jc;
+  if(jc||cn||cu)await setDoc(doc(db,"settings","main"),upd,{merge:true});
+  if(cn&&cu){
+    await addDoc(collection(db,"channels"),{name:cn,url:cu,at:Date.now()});
+    $("setChName").value=$("setChUrl").value="";
+  }
+  alert("Settings save ho gayi!");
+};
+
+window.postNews=async()=>{
+  if(!isAdm||!$("setNews").value.trim())return;
+  await addDoc(collection(db,"announcements"),{text:$("setNews").value.trim(),at:Date.now()});
+  $("setNews").value="";
+  alert("Announcement post ho gayi!");
+};
+
+window.addProd=async()=>{
+  if(!isAdm)return;
+  const title=$("pTitle").value.trim(),desc=$("pDesc").value.trim(),price=Number($("pPrice").value||0),profit=Number($("pProfit").value||0);
+  if(!title||price<=0)return alert("Product name aur price likhein.");
+  await addDoc(collection(db,"products"),{title,desc,price,profit,at:Date.now()});
+  $("pTitle").value=$("pDesc").value=$("pPrice").value=$("pProfit").value="";
+  alert("Product add ho gaya!");
+};
+
+window.shareProd=(title,desc,price,profit)=>{
+  const txt=`*${title}*\n${desc}\nPrice: PKR ${price}\nCustomer/Reseller Profit: PKR ${profit}`;
+  navigator.clipboard?.writeText(txt);
+  alert("Product details copy ho gayi hain, ab WhatsApp par share karein!");
+};
+
+window.decideDep=async(id,uid,amt,ok)=>{
+  if(!isAdm)return;
+  await updateDoc(doc(db,"deposits",id),{status:ok?"approved":"rejected"});
+  if(ok){
+    const snap=await getDoc(doc(db,"users",uid));
+    const cur=snap.data()||{};
+    await updateDoc(doc(db,"users",uid),{
+      active:true,
+      balance:Number(cur.balance||0)+Number(amt||0)
+    });
+  }
+};
+
+window.decideWd=async(id,uid,amt,ok)=>{
+  if(!isAdm)return;
+  await updateDoc(doc(db,"withdraws",id),{status:ok?"approved":"rejected"});
+  if(!ok){
+    const snap=await getDoc(doc(db,"users",uid));
+    const cur=snap.data()||{};
+    await updateDoc(doc(db,"users",uid),{balance:Number(cur.balance||0)+Number(amt||0)});
+  }
+};
+
+window.editBal=async(uid,cur)=>{
+  if(!isAdm)return;
+  const v=prompt("New balance (PKR):",cur);
+  if(v!==null&&!isNaN(v))await updateDoc(doc(db,"users",uid),{balance:Number(v)});
+};
+
+function renderWallet(){
+  const bal=Number(uData.balance||0),ref=Number(uData.refEarn||0);
+  const app=myWds.filter(x=>x.status==="approved").reduce((s,x)=>s+Number(x.amt||0),0);
+  const pen=myWds.filter(x=>x.status==="pending").reduce((s,x)=>s+Number(x.amt||0),0);
+  const rej=myWds.filter(x=>x.status==="rejected").reduce((s,x)=>s+Number(x.amt||0),0);
+  $("wBal").textContent=fmt(bal);$("wRef").textContent=fmt(ref);
+  $("wApp").textContent=fmt(app);$("wPen").textContent=fmt(pen);$("wRej").textContent=fmt(rej);
+  $("uInfo").textContent=`${uData.name||curU.email} (@${uData.username||"user"}) | ${uData.phone||""}`;
+  $("wHist").innerHTML=myWds.length?myWds.map(x=>{
+    const cls=x.status==="approved"?"ok":x.status==="rejected"?"no":"wait";
+    return`<div style="border-bottom:1px solid #eee;padding:6px 0"><b>${fmt(x.amt)}</b> — ${x.method} <span class="pill ${cls}">${x.status}</span><br><small>${dt(x.at)}</small></div>`;
+  }).join(""):"No withdrawals yet.";
+}
+
+setInterval(()=>{
+  const el=$("depTimerBox");
+  if(!el||el.classList.contains("hide")||!el.dataset.exp)return;
+  const rem=Number(el.dataset.exp)-Date.now();
+  if(rem<=0){el.textContent="4 hours timer complete — awaiting Admin approval";return}
+  const h=Math.floor(rem/3600000),m=Math.floor((rem%3600000)/60000),s=Math.floor((rem%60000)/1000);
+  el.textContent=`Approval Timer: ${h}h ${m}m ${s}s remaining`;
+},1000);
+
+onSnapshot(doc(db,"settings","main"),s=>{
+  const d=s.exists()?s.data():{};
+  $("jcInfo").textContent=d.jc?`JazzCash Details: ${d.jc}`:"Admin ne abhi JazzCash details set nahi keen.";
+  if(d.jc&&!$("setJc").value)$("setJc").value=d.jc;
+});
+
+onSnapshot(collection(db,"announcements"),s=>{
+  const list=s.docs.map(d=>d.data()).sort((a,b)=>b.at-a.at);
+  $("newsBox").innerHTML=list.length?list.map(x=>`<div style="border-bottom:1px solid #eee;padding:6px 0">• ${x.text}<br><small>${dt(x.at)}</small></div>`).join(""):"None";
+});
+
+onSnapshot(collection(db,"channels"),s=>{
+  const list=s.docs.map(d=>d.data()).sort((a,b)=>b.at-a.at);
+  $("chanBox").innerHTML=list.length?list.map(x=>`<div style="border-bottom:1px solid #eee;padding:8px 0"><b>${x.name}</b><br><a href="${x.url}" target="_blank"><button class="gold" style="margin-top:4px">Open WhatsApp Channel</button></a></div>`).join(""):"None added yet.";
+});
+
+onSnapshot(collection(db,"products"),s=>{
+  const list=s.docs.map(d=>d.data()).sort((a,b)=>b.at-a.at);
+  $("prodList").innerHTML=list.length?list.map(p=>`<div style="border-bottom:1px solid #eee;padding:8px 0"><b>${p.title}</b><p style="margin:4px 0;font-size:13px">${p.desc||""}</p><div>Price: <b>${fmt(p.price)}</b> | Profit/Commission: <b style="color:#1E6F50">${fmt(p.profit)}</b></div><button class="sec" onclick='shareProd(${JSON.stringify(p.title)},${JSON.stringify(p.desc||"")},${p.price},${p.profit})'>Copy & Share Product</button></div>`).join(""):"No products added yet.";
+});
+
+onAuthStateChanged(auth,u=>{
+  curU=u;
+  $("authBox").classList.toggle("hide",!!u);
+  $("appBox").classList.toggle("hide",!u);
+  if(!u){$("roleBadge").textContent="Guest";return}
+  isAdm=u.email.toLowerCase()===ADM;
+  $("roleBadge").textContent=isAdm?"Admin":"Member";
+  $("navAdm").classList.toggle("hide",!isAdm);
+  $("myRefLink").value=`${location.origin}${location.pathname}?ref=${u.uid}`;
+
+  onSnapshot(doc(db,"users",u.uid),snap=>{
+    uData=snap.exists()?snap.data():{};
+    if(isAdm&&!uData.active)updateDoc(doc(db,"users",u.uid),{active:true});
+    isActive=isAdm||!!uData.active;
+    renderWallet();
+    goTab(isAdm||isActive?"wallet":"deposit");
+  });
+
+  onSnapshot(collection(db,"deposits"),snap=>{
+    const all=snap.docs.map(d=>({id:d.id,...d.data()})).sort((a,b)=>b.at-a.at);
+    const mine=all.filter(x=>x.uid===u.uid);
+    const pend=mine.find(x=>x.status==="pending");
+    if(pend&&pend.exp){
+      $("depTimerBox").classList.remove("hide");
+      $("depTimerBox").dataset.exp=pend.exp;
+    }else{
+      $("depTimerBox").classList.add("hide");
+    }
+    $("myDeps").innerHTML=mine.length?mine.map(x=>`<div style="border-bottom:1px solid #eee;padding:6px 0"><b>${fmt(x.amt)}</b> | TID: ${x.tid} <span class="pill ${x.status==="approved"?"ok":x.status==="rejected"?"no":"wait"}">${x.status}</span></div>`).join(""):"None";
+    if(isAdm){
+      const pList=all.filter(x=>x.status==="pending");
+      $("admDeps").innerHTML=pList.length?pList.map(x=>`<div style="border-bottom:1px solid #eee;padding:6px 0"><b>${x.name}</b> (${fmt(x.amt)}) — Sender: ${x.sender}, TID: ${x.tid}<br><small>Proof: ${x.proof||"N/A"}</small><br><div class="grid2"><button onclick="decideDep('${x.id}','${x.uid}',${x.amt},true)">Approve</button><button class="sec" onclick="decideDep('${x.id}','${x.uid}',${x.amt},false)">Reject</button></div></div>`).join(""):"None";
+    }
+  });
+
+  onSnapshot(collection(db,"withdraws"),snap=>{
+    const all=snap.docs.map(d=>({id:d.id,...d.data()})).sort((a,b)=>b.at-a.at);
+    myWds=all.filter(x=>x.uid===u.uid);
+    renderWallet();
+    if(isAdm){
+      const pList=all.filter(x=>x.status==="pending");
+      $("admWds").innerHTML=pList.length?pList.map(x=>`<div style="border-bottom:1px solid #eee;padding:6px 0"><b>${x.name}</b> (${fmt(x.amt)}) — ${x.method}: ${x.acc}<br><div class="grid2"><button onclick="decideWd('${x.id}','${x.uid}',${x.amt},true)">Approve</button><button class="sec" onclick="decideWd('${x.id}','${x.uid}',${x.amt},false)">Reject</button></div></div>`).join(""):"None";
+    }
+  });
+
+  if(isAdm){
+    onSnapshot(collection(db,"users"),snap=>{
+      $("admUsers").innerHTML=snap.docs.map(d=>{
+        const x=d.data();
+        return`<div style="border-bottom:1px solid #eee;padding:6px 0"><b>${x.name||x.email}</b> (${x.phone||""})<br>Balance: <b>${fmt(x.balance)}</b> | Status: ${x.active?"Active":"Locked"} <button class="sec" style="width:auto;padding:3px 8px" onclick="editBal('${d.id}',${x.balance||0})">Edit Balance</button></div>`;
+      }).join("");
+    });
+  }
+});
+</script>
+</body>
+</html>
+
+});
+</script>
+</body>
+</html>
 
